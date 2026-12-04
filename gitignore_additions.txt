@@ -1,0 +1,6 @@
+
+# language-model experiment outputs
+lm/data/
+lm/runs*/
+lm/clean*.json
+__pycache__/
