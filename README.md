@@ -1,82 +1,102 @@
-# Small language model experiment
+Sparse training and neuron interpretability in a toy model of superposition
 
-Does the toy-model finding carry over to a real next-token model? This folder trains a small GPT-style
-model on TinyStories with dense weights, a fixed random sparse pattern, Guided Stochastic Exploration (GSE),
-or one-shot magnitude pruning, then measures how cleanly individual feed-forward neurons map to token classes.
-Section "A small language model" of the paper describes the results.
+Code, results and figures for the paper Does Sparse Training Make Neurons Easier to Read? Capacity and Monosemanticity in a Toy Model of Superposition (Narayan Srinivasa).
 
-## Files
+A one-hidden-layer ReLU network is trained to compute the absolute value of 128 sparse input features through 64, 96 or 128 hidden neurons. We compare dense training with top-k activation sparsity, always-sparse weight training with Guided Stochastic Exploration (GSE), the two combined, and a static random mask. We measure how many features the network represents (capacity) and how many features each neuron affects (cleanliness).
 
-| File | Purpose |
-|---|---|
-| `prep_data.py` | Downloads TinyStories, trains an 8192-token byte-level BPE tokenizer, writes `train.bin` and `val.bin` |
-| `train_lm.py` | Trains one model (dense, static, gse or prune) and writes a JSON result and a checkpoint |
-| `analyze_clean.py` | Ablation spread, activation spread and live-neuron fraction for trained checkpoints |
+Contents
+Path	What it is
+sparsity_interp_toy.py	Main experiment: all arms, metrics, neuron snapshots and visualizations (Sections III-A to III-D, III-F)
+pretrained_then_sparse.py	Sparsifying a trained dense network (Section III-E)
+clustered_features_toy.py	Related features: families of co-occurring features (Section III-G)
+mask_transfer.py	Retraining on the mask that GSE finds (Section III-H)
+make_fig2.py	Schematic of GSE (Fig. 2)
+plot_capacity_vs_clean.py	Capacity against cleanliness (Fig. 3)
+make_fig8.py	Neuron types for related features (Fig. 8)
+results/	Summary tables for every experiment (see below)
+figures/	The figures of the paper (fig1.png to fig8.png)
+lm/	Small language model experiment (Section "A small language model"), see lm/README.md
 
-## Setup
+Figures 4 to 7 come from the snapshots and visualize commands of sparsity_interp_toy.py. Fig. 1 is a hand-drawn schematic.
 
-```
-pip install torch numpy tokenizers
-python prep_data.py --out data/tinystories
-```
+Results files
+File	Experiment
+results/main_grid_summary.csv, main_grid_all_runs.csv	Main grid, 64 neurons, 5 seeds, ranking within each matrix (Table I, Fig. 3)
+results/scope_global_summary.csv	Same arms with the ranking across both matrices (Table III)
+results/width_m96_summary.csv, width_m128_summary.csv	Width runs, 3 seeds (Table V)
+results/lr0.001_summary.csv, lr0.01_summary.csv	Learning-rate runs, 128 neurons (Table IV)
+results/pretrained_summary.csv	Starting from a trained dense network (Table VI)
+results/related_features_all.csv, related_features_lr0.001_summary.csv	Related features (Table VII, Fig. 8)
+results/mask_transfer_summary.csv, mask_transfer_all_runs.csv	Retraining on the GSE mask (Table VIII)
+Environment
 
-The model has about 5.4M parameters, 3.3M of them outside the token embedding (d=256, 4 layers, 4 heads, vocabulary 8192, context 512).
-It was run on an 8 GB laptop GPU. Keep peak memory under about 6 GiB on Windows
-(the script warns above 6.5 GiB; lower `--batch` and raise `--accum` if needed).
+Python 3.14.4, PyTorch 2.11.0 (CUDA 12.8 build), NumPy 2.5.4, pandas 3.1.1, matplotlib 3.11.2. Hardware: a laptop with an NVIDIA GeForce RTX 5070 GPU and 16 GB of system RAM. Runs on a different device or PyTorch version follow the same trends but are not bit-identical, because small numerical differences grow over 20,000 training steps.
 
-## Runs
+pip install torch numpy pandas matplotlib
+Reproducing the experiments
 
-```
-# dense reference
-python train_lm.py --data data/tinystories --size tiny --arm dense --steps 10000
+Every command stores each run as its own file and resumes where it stopped. python <script>.py --help lists all options. The paper ranks connections within each weight matrix, so the main experiment is run with --scope local.
 
-# feed-forward layers at 75% sparsity (density 0.25 means a quarter of the weights are kept)
-python train_lm.py --data data/tinystories --size tiny --arm static --target mlp --density 0.25 --steps 10000
-python train_lm.py --data data/tinystories --size tiny --arm gse    --target mlp --density 0.25 --steps 10000
-python train_lm.py --data data/tinystories --size tiny --arm prune  --target mlp --density 0.25 --steps 10000
+Main grid (Table I, Fig. 3):
 
-# all weight matrices (feed-forward, attention q/k/v/output, token embedding) at 75% sparsity
-python train_lm.py --data data/tinystories --size tiny --arm gse --target mlp,attn,emb --density 0.25 --steps 10000
+python sparsity_interp_toy.py run --out-dir results_main --scope local --probs 0.01 0.02 0.05 --ablate-samples 50000
+python sparsity_interp_toy.py analyze --out-dir results_main
+python plot_capacity_vs_clean.py results_main/summary.csv fig3.png
 
-# three seeds
-python train_lm.py ... --seed 1
-python train_lm.py ... --seed 2
+Ranking across both matrices (Table III): the same command with --scope global --probs 0.05.
 
-# longer training goes to its own folder, since run names do not include the step count
-python train_lm.py ... --steps 30000 --out runs_long
-```
+Width and learning rate (Tables IV and V):
 
-Runs whose result file already exists are skipped unless `--force` is given.
-Quick check that everything works (a couple of minutes on CPU):
+for m in 96 128; do
+  python sparsity_interp_toy.py run --out-dir results_m$m --scope local --m-hidden $m \
+    --arms dense,gse_s0.75,gse_s0.5 --probs 0.02 0.01 --seeds 3 --ablate-samples 50000
+  python sparsity_interp_toy.py analyze --out-dir results_m$m
+done
+for lr in 0.001 0.01; do
+  python sparsity_interp_toy.py run --out-dir results_lr$lr --scope local --m-hidden 128 --lr $lr \
+    --arms dense,gse_s0.75 --probs 0.01 --seeds 3 --ablate-samples 50000
+  python sparsity_interp_toy.py analyze --out-dir results_lr$lr
+done
 
-```
-python train_lm.py --data data/tinystories --size nano --arm gse --steps 60 --seq 64 --batch 8 --dT 10 --force
-```
+Starting from a trained dense network (Table VI):
 
-## Cleanliness analysis
+python pretrained_then_sparse.py run --out-dir results_pre --probs 0.01 0.02 0.05 --m-hidden 64 --seeds 5
+python pretrained_then_sparse.py run --out-dir results_pre --probs 0.01 --m-hidden 128 --seeds 5
+python pretrained_then_sparse.py analyze --out-dir results_pre --ref-summary results_main/summary.csv
 
-```
-python analyze_clean.py --data data/tinystories --ckpts "runs/*.pt" --out clean.json --neurons 512
-```
+Related features (Table VII, Fig. 8):
 
-`--neurons 512` samples 512 neurons per layer (about 140 s per checkpoint on the laptop GPU). Omit it to ablate all 1024 per layer.
-A neuron is counted as live if removing it raises validation loss by more than 1e-4 nats.
+python clustered_features_toy.py run --out-dir results_cluster --probs 0.01 0.02 --seeds 3 --conds 0:1,0.25:1,0.5:1,0.9:1
+python clustered_features_toy.py analyze --out-dir results_cluster
+python make_fig8.py results/related_features_all.csv fig8.png
 
-## Results (validation loss, nats; lower is better)
+Retraining on the mask GSE finds (Table VIII):
 
-Three seeds unless noted. TinyStories validation windows are fixed, so runs are directly comparable.
+python mask_transfer.py run --out-dir results_mask --probs 0.01 0.02 0.05 --m-hidden 64 --seeds 5
+python mask_transfer.py analyze --out-dir results_mask
 
-| Setting | Dense | Prune-after | Static | GSE | GSE minus static |
-|---|---|---|---|---|---|
-| Feed-forward, 75% sparse, 10k steps | 1.564 | 1.664 | 1.692 | 1.680 | -0.011 |
-| Feed-forward, 90% sparse, 10k steps, seed 0 | 1.564 | n/a | 1.770 | 1.767 | -0.003 |
-| All matrices, 75% sparse, 10k steps | 1.564 | n/a | 1.937 | 1.865 | -0.073 |
-| All matrices, 75% sparse, 30k steps, seed 0 | 1.458 | 1.850 | 1.810 | 1.718 | -0.092 |
+Neuron snapshots and the neuron figures (Figs. 4 to 7):
 
-* With all matrices sparse, GSE recovers about a fifth of the gap between a fixed random pattern and the dense model (paired t-test across seeds, p = 0.005). With only the feed-forward layers sparse the gain is small and not significant (p = 0.13).
-* Neither sparse arm made neurons cleaner by the ablation or activation measures. Sparse-from-start models actually have neurons that respond to more input token types.
+python sparsity_interp_toy.py snapshots --out-dir results_main --scope local --probs 0.01
+python sparsity_interp_toy.py visualize --out-dir results_main --scope local --probs 0.01
+python make_fig2.py
+Settings used in the paper
 
-See the paper for the full cleanliness table and caveats (one small model, one dataset, proxy measures).
+n = 128 features, each active with probability p and uniform on [-1, 1] when active; the target is the absolute value; Adam with learning rate 3e-3 decayed by a cosine schedule to 1%, batch 1024, 20,000 steps. GSE swaps connections every 100 steps, the fraction replaced decays from 0.2 to zero by 60% of training, and the topology is frozen after that. Evaluation uses 50,000 held-out samples. The ablation measure uses 50,000 samples in the main experiments and 10,000 (the script default) in mask_transfer.py.
+
+Small language model experiment
+
+The lm/ folder repeats the comparison in a small GPT-style model trained on TinyStories (dense, fixed sparse pattern, GSE, and prune-after). With all weight matrices 75% sparse, GSE reaches a validation loss 0.07 lower than a fixed pattern (three seeds, p = 0.005), but neither approach makes feed-forward neurons cleaner by the ablation and activation measures. Scripts, commands and the results table are in lm/README.md.
+
+Paper: Does_Sparse_Training_Make_Neurons_Easier_to_Read_v11_LM.pdf
+
+Citation
+
+If you use this code, please cite the paper above.
+
+License
+
+MIT.
 
 ## Not included
 
