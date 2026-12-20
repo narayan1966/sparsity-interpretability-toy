@@ -111,6 +111,24 @@ The `lm/` folder repeats the comparison in a small GPT-style model trained on Ti
 
 Paper: [Does_Sparse_Training_Make_Neurons_Easier_to_Read_v11_LM.pdf](Does_Sparse_Training_Make_Neurons_Easier_to_Read_v11_LM.pdf)
 
+## Sparse autoencoder (SAE) analysis
+
+`lm/sae_lm.py` trains top-k sparse autoencoders (expansion 8, k=16) on the residual and feed-forward sites of each layer of the language models, and compares their latents with the raw neurons. `lm/sae_lm_fast.py` is a faster drop-in replacement with the same command-line options and output format.
+
+Smoke test:
+
+    python lm/sae_lm_fast.py --ckpts runs_smoke/tiny_dense_s0.pt --steps 200 --ablate 8 --out sae_smoke.json
+
+10,000-step checkpoints (all arms and seeds):
+
+    python lm/sae_lm_fast.py --ckpts "runs/*.pt" --out sae_runs.json
+
+30,000-step checkpoints:
+
+    python lm/sae_lm_fast.py --ckpts "runs_long/*.pt" --out sae_long.json
+
+The results used in the paper are in `results/` (or `lm/`, wherever you uploaded them): `sae_s0.json`, `sae_s1.json`, `sae_s2.json` and `sae_long.json`. Runs are resumable, since finished checkpoints are skipped.
+
 ## Citation
 
 If you use this code, please cite the paper above.
